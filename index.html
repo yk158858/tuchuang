@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>视频直链生成器（免服务器）</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: "微软雅黑", sans-serif; }
+        body { background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%); min-height: 100vh; padding: 20px; }
+        .container { max-width: 800px; margin: 50px auto; background: #fff; border-radius: 12px; box-shadow: 0 5px 30px rgba(0,0,0,0.15); padding: 40px; }
+        .title { text-align: center; color: #2d3748; margin-bottom: 30px; font-size: 24px; font-weight: 600; }
+        
+        /* 上传区域 */
+        .upload-area { border: 2px dashed #4299e1; border-radius: 8px; padding: 60px 20px; text-align: center; margin-bottom: 30px; cursor: pointer; transition: all 0.3s; }
+        .upload-area:hover { border-color: #3182ce; background: #f0f8fb; }
+        .upload-icon { font-size: 48px; color: #4299e1; margin-bottom: 20px; }
+        .upload-text { color: #4a5568; font-size: 18px; margin-bottom: 10px; }
+        .upload-tips { color: #718096; font-size: 14px; }
+        #video-input { display: none; }
+        
+        /* 直链结果区 */
+        .result-area { display: none; margin-bottom: 30px; }
+        .result-title { color: #2d3748; font-size: 16px; margin-bottom: 10px; }
+        .link-box { display: flex; gap: 10px; }
+        #video-link { flex: 1; padding: 12px 15px; border: 1px solid #dee2e6; border-radius: 6px; font-size: 14px; color: #2d3748; overflow-x: auto; white-space: nowrap; }
+        .copy-btn { padding: 0 20px; background: #4299e1; color: #fff; border: none; border-radius: 6px; cursor: pointer; transition: background 0.3s; }
+        .copy-btn:hover { background: #3182ce; }
+        
+        /* 视频预览区 */
+        .preview-area { display: none; margin-bottom: 20px; }
+        .preview-title { color: #2d3748; font-size: 16px; margin-bottom: 10px; }
+        #video-preview { width: 100%; border-radius: 8px; }
+        
+        /* 提示框 */
+        .toast { position: fixed; top: 20px; right: 20px; padding: 12px 20px; border-radius: 6px; color: #fff; font-size: 14px; z-index: 999; opacity: 0; transition: opacity 0.3s; }
+        .toast.success { background: #48bb78; }
+        .toast.error { background: #e53e3e; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="title">📹 视频直链生成器</h1>
+        
+        <!-- 上传区域 -->
+        <div class="upload-area" onclick="document.getElementById('video-input').click()">
+            <div class="upload-icon">⬆️</div>
+            <div class="upload-text">点击或拖拽视频到此处上传</div>
+            <div class="upload-tips">支持1GB内视频，上传后自动生成永久直链 | 仅支持合法视频上传</div>
+            <input type="file" id="video-input" accept="video/*" multiple>
+        </div>
+        
+        <!-- 视频预览 -->
+        <div class="preview-area" id="preview-area">
+            <div class="preview-title">🎬 视频预览</div>
+            <video id="video-preview" controls autoplay muted></video>
+        </div>
+        
+        <!-- 直链结果 -->
+        <div class="result-area" id="result-area">
+            <div class="result-title">🔗 视频直链（可直接嵌入使用）</div>
+            <div class="link-box">
+                <input type="text" id="video-link" readonly>
+                <button class="copy-btn" onclick="copyLink()">复制直链</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- 提示框 -->
+    <div class="toast" id="toast"></div>
+
+    <script>
+        // 核心：免费视频直链接口（国内可用，无广告，永久有效）
+        const UPLOAD_API = 'https://api.ixiaowai.cn/video/api.php'; // 主接口（稳定优先）
+        const BACKUP_API = 'https://imgtu.com/api/v2/upload'; // 备用接口（100MB内）
+
+        // 上传视频处理
+        document.getElementById('video-input').addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            // 校验文件大小（1GB上限）
+            if (file.size > 1024 * 1024 * 1024) {
+                showToast('视频超过1GB，建议压缩后上传', 'error');
+                return;
+            }
+
+            try {
+                showToast('上传中... 稍等几秒⏳');
+                const videoUrl = await uploadVideo(file); // 上传并获取直链
+                
+                // 显示预览+直链
+                document.getElementById('video-preview').src = videoUrl;
+                document.getElementById('video-link').value = videoUrl;
+                document.getElementById('preview-area').style.display = 'block';
+                document.getElementById('result-area').style.display = 'flex';
+                
+                showToast('上传成功！直链已生成✅', 'success');
+            } catch (err) {
+                showToast('上传失败，换备用接口重试🔄', 'error');
+                // 自动重试备用接口
+                setTimeout(async () => {
+                    try {
+                        const videoUrl = await uploadVideoBackup(file);
+                        document.getElementById('video-preview').src = videoUrl;
+                        document.getElementById('video-link').value = videoUrl;
+                        document.getElementById('preview-area').style.display = 'block';
+                        document.getElementById('result-area').style.display = 'flex';
+                        showToast('备用接口上传成功✅', 'success');
+                    } catch (err2) {
+                        showToast('所有接口失败，请换个视频或稍后再试❌', 'error');
+                    }
+                }, 1000);
+            }
+
+            // 清空文件选择器（允许重复上传同一文件）
+            e.target.value = '';
+        });
+
+        // 主接口上传（优先用，支持大文件）
+        async function uploadVideo(file) {
+            const formData = new FormData();
+            formData.append('file', file);
+            
+            const res = await fetch(UPLOAD_API, {
+                method: 'POST',
+                body: formData,
+                headers: { 'Accept': 'application/json' }
+            });
+            
+            const data = await res.json();
+            if (data.code !== 200 || !data.data.url) throw new Error('主接口失败');
+            return data.data.url; // 返回纯直链
+        }
+
+        // 备用接口上传（主接口失效时用）
+        async function uploadVideoBackup(file) {
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('type', 'file');
+            formData.append('key', 'free'); // 免费密钥
+            
+            const res = await fetch(BACKUP_API, {
+                method: 'POST',
+                body: formData
+            });
+            
+            const data = await res.json();
+            if (data.code !== 200 || !data.data.url) throw new Error('备用接口失败');
+            return data.data.url;
+        }
+
+        // 复制直链
+        function copyLink() {
+            const link = document.getElementById('video-link').value;
+            navigator.clipboard.writeText(link).then(() => {
+                showToast('直链复制成功！可直接嵌入网页✅', 'success');
+            }).catch(() => {
+                // 兼容旧浏览器
+                const input = document.createElement('input');
+                input.value = link;
+                document.body.appendChild(input);
+                input.select();
+                document.execCommand('copy');
+                document.body.removeChild(input);
+                showToast('直链复制成功✅', 'success');
+            });
+        }
+
+        // 显示提示框
+        function showToast(text, type = 'success') {
+            const toast = document.getElementById('toast');
+            toast.textContent = text;
+            toast.className = 'toast ' + type;
+            toast.style.opacity = 1;
+            
+            setTimeout(() => {
+                toast.style.opacity = 0;
+            }, 3000);
+        }
+
+        // 支持拖拽上传
+        const uploadArea = document.querySelector('.upload-area');
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.style.borderColor = '#3182ce';
+            uploadArea.style.background = '#f0f8fb';
+        });
+
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.style.borderColor = '#4299e1';
+            uploadArea.style.background = 'transparent';
+        });
+
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.style.borderColor = '#4299e1';
+            uploadArea.style.background = 'transparent';
+            
+            const file = e.dataTransfer.files[0];
+            if (file && file.type.startsWith('video/')) {
+                document.getElementById('video-input').files = e.dataTransfer.files;
+                document.getElementById('video-input').dispatchEvent(new Event('change'));
+            } else {
+                showToast('请上传视频文件❌', 'error');
+            }
+        });
+    </script>
+</body>
+</html>
